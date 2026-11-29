@@ -3,7 +3,7 @@
 // que encola texto para la app de voz del escritorio.
 const fs = require('fs');
 const path = require('path');
-const { enqueue, QUEUE } = require('./lib');
+const { enqueue, QUEUE, splitChunks } = require('./lib');
 
 // Animo de la carita (orbe) de la app mientras habla. Debe coincidir con MOODS en src/shared/types.ts de voice-reply.
 const MOODS = ['neutral', 'happy', 'excited', 'thinking', 'curious', 'sarcastic', 'surprised',
@@ -82,6 +82,10 @@ const TOOL = {
   description:
     'Habla en voz alta en el escritorio del usuario (app de voz). Usalo para resumenes cortos o avisos; ' +
     'el codigo y el markdown se descartan. No lo uses para repetir la respuesta completa. ' +
+    'Si el texto es largo no se corta ni se pierde nada: se reproduce completo, partido en varias ' +
+    'intervenciones seguidas. Aun asi, preferi resumir: si hay mucho detalle (un informe, una lista larga de ' +
+    'pendientes), di primero lo esencial en pocas frases y pregunta si el usuario quiere que sigas con el resto, ' +
+    'en vez de volcarlo todo de un tiron. ' +
     'mood es opcional: cambia el animo de la carita del orbe mientras habla (p. ej. "thinking" al razonar, ' +
     '"happy"/"proud" al lograr algo, "worried"/"alert" ante un error o riesgo, "sarcastic"/"wink" para la ironia TARS).',
   inputSchema: {
@@ -146,8 +150,10 @@ function handle(msg) {
       const { text, interrupt = true, mood } = params.arguments || {};
       if (mood !== undefined && !MOODS.includes(mood)) return fail(id, -32602, `Animo invalido: ${mood}`);
       const said = typeof text === 'string' ? enqueue(text, mood ? { interrupt, mood } : { interrupt }) : '';
+      const parts = said ? splitChunks(said).length : 0;
+      const note = parts > 1 ? ` (dividido en ${parts} partes seguidas)` : '';
       return reply(id, {
-        content: [{ type: 'text', text: said ? `Encolado para voz (${QUEUE}): ${said}` : 'Nada que decir tras limpiar el texto.' }],
+        content: [{ type: 'text', text: said ? `Encolado para voz (${QUEUE}): ${said}${note}` : 'Nada que decir tras limpiar el texto.' }],
         isError: !said,
       });
     }

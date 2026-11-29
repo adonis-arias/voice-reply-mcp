@@ -28,11 +28,14 @@ para cualquier herramienta que escriba lineas en ella.
 
 ## Herramientas MCP
 
-- **`speak`** `{text, interrupt?, mood?}`: encola texto para decirlo. Limpia markdown, codigo, URLs y tablas; recorta a 500 caracteres en limite de frase. `mood` (opcional) cambia el animo de la carita del orbe mientras habla: `neutral, happy, excited, thinking, curious, sarcastic, surprised, sleepy, sad, worried, alert, glitch, proud, wink`.
+- **`speak`** `{text, interrupt?, mood?}`: encola texto para decirlo. Limpia markdown, codigo, URLs y tablas. Si el texto
+  es largo no se descarta nada: se parte en varios trozos seguidos (ver "Textos largos" abajo). `mood` (opcional) cambia
+  el animo de la carita del orbe mientras habla: `neutral, happy, excited, thinking, curious, sarcastic, surprised, sleepy, sad, worried, alert, glitch, proud, wink`.
 - **`voice_mode`** `{mode?}`: `manual` (solo habla si se lo pides) o `auto` (habla al final de cada respuesta). Persistente.
 - **`voice_persona`** `{style?, humor?, address?}`: `style` `jarvis`|`neutral`, `humor` 0-100, `address` como llamarte. Persistente.
 
-El estado vive en `~/.claude-voice/` (`queue.jsonl`, `mode`, `persona.json`). Cambia la carpeta con `VOICE_QUEUE=/ruta/queue.jsonl`.
+El estado vive en `~/.claude-voice/` (`queue.jsonl`, `mode`, `persona.json`). Cambia la carpeta con `VOICE_QUEUE=/ruta/queue.jsonl`,
+o el tamano de cada trozo hablado con `VOICE_CHUNK_CHARS=<numero>`.
 
 ## Protocolo de la cola
 
@@ -44,6 +47,21 @@ Una linea JSON por evento:
 
 `interrupt` (opcional, por defecto `true`): corta lo que suena; `false` lo encola.
 `mood` (opcional, por defecto `neutral`): animo de la carita del orbe mientras habla.
+
+### Textos largos
+
+`enqueue()` (usado por `speak` y por el hook `Stop`) nunca descarta texto. Si pasa de `VOICE_CHUNK_CHARS`
+(600 caracteres por defecto), lo parte en el ultimo fin de frase y escribe varias lineas seguidas con `seq`
+creciente; solo la primera respeta `interrupt`, el resto siempre lleva `interrupt:false` para esperar su turno
+en la cola de la app (no corta lo que ya esta sonando). Ejemplo de un texto partido en dos:
+
+```json
+{"t": 1793248777313, "seq": 0, "text": "Primera parte, hasta el punto.", "mood": "proud"}
+{"t": 1793248777314, "seq": 1, "text": "Resto del texto.", "mood": "proud", "interrupt": false}
+```
+
+Aun asi, el modelo deberia preferir resumir y preguntar antes de volcar un informe completo por voz; ver la
+descripcion de la herramienta `speak`.
 
 ## Modo A: Claude Code en un VPS
 

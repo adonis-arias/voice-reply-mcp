@@ -24,11 +24,24 @@ test('clean() quita codigo, enlaces, tablas y markdown', () => {
   assert.strictEqual(clean('| a | b |\ntexto'), 'texto');
 });
 
-test('clean() corta en limite de frase', () => {
+test('clean() ya no corta: conserva el texto completo', () => {
   const { clean } = require('../lib');
   const long = 'Frase uno. '.repeat(100);
-  const out = clean(long);
-  assert.ok(out.length <= 500 && out.endsWith('.'));
+  assert.strictEqual(clean(long).length, long.trim().length);
+});
+
+test('splitChunks() parte en fin de frase, sin perder texto, y nunca a media palabra', () => {
+  const { splitChunks } = require('../lib');
+  const long = 'Frase uno. '.repeat(100).trim();
+  const chunks = splitChunks(long, 500);
+  assert.ok(chunks.length > 1);
+  for (const c of chunks) assert.ok(c.length <= 500);
+  assert.strictEqual(chunks.join(' '), long);
+});
+
+test('splitChunks() no parte si cabe en un solo trozo', () => {
+  const { splitChunks } = require('../lib');
+  assert.deepStrictEqual(splitChunks('Hola mundo.', 500), ['Hola mundo.']);
 });
 
 test('MCP: initialize, tools/list y speak encolan', () => {
@@ -70,6 +83,19 @@ test('MCP: voice_mode y voice_persona persisten y validan', () => {
   assert.ok(res[0].result.instructions.includes('Humor al 75'));
   assert.ok(res[0].result.instructions.includes('joven'));
   assert.ok(res[1].error && res[2].error);
+});
+
+test('MCP: speak con texto largo lo parte en varias partes seguidas, sin perder nada', () => {
+  const dir = tmp();
+  const long = 'Frase numero uno. '.repeat(80);
+  const res = mcp(dir, [call(1, 'speak', { text: long, mood: 'happy' })]);
+  assert.strictEqual(res[0].result.isError, false);
+  assert.match(res[0].result.content[0].text, /dividido en \d+ partes/);
+  const lines = fs.readFileSync(path.join(dir, 'queue.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(lines.length > 1);
+  assert.strictEqual(lines[0].interrupt, true); // por defecto
+  for (let i = 1; i < lines.length; i++) assert.strictEqual(lines[i].interrupt, false); // el resto no corta
+  assert.strictEqual(lines.map((l) => l.text).join(' '), long.trim());
 });
 
 test('say.js: texto plano y hook Stop con transcript', () => {
