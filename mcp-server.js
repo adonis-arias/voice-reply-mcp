@@ -9,18 +9,31 @@ const { enqueue, clean, split, QUEUE, MAX_CHARS, TARGET_CHARS } = require('./lib
 const MOODS = ['neutral', 'happy', 'excited', 'thinking', 'curious', 'sarcastic', 'surprised',
   'sleepy', 'sad', 'worried', 'alert', 'glitch', 'proud', 'wink'];
 
-// Modo persistente entre sesiones: 'manual' (solo habla si el usuario lo pide) o 'auto' (resume cada respuesta).
+// Modo persistente entre sesiones: 'manual' (solo habla si se pide), 'resumen' (conversacional,
+// 1-4 frases, nunca omite conclusion/pregunta) o 'completo' (dice TODA la respuesta, sin resumir).
+// 'auto' es el nombre viejo (antes de separar resumen/completo): se trata como 'completo'.
 const MODE_FILE = path.join(path.dirname(QUEUE), 'mode');
-const MODES = ['manual', 'auto'];
+const MODES = ['manual', 'resumen', 'completo'];
 function getMode() {
-  try { const m = fs.readFileSync(MODE_FILE, 'utf8').trim(); return MODES.includes(m) ? m : 'manual'; } catch { return 'manual'; }
+  try {
+    const m = fs.readFileSync(MODE_FILE, 'utf8').trim();
+    if (m === 'auto') return 'completo';
+    return MODES.includes(m) ? m : 'manual';
+  } catch { return 'manual'; }
 }
 function setMode(m) { fs.mkdirSync(path.dirname(MODE_FILE), { recursive: true }); fs.writeFileSync(MODE_FILE, m); }
 
 const RULES = {
   manual: 'Modo voz MANUAL: usa `speak` solo cuando el usuario lo pida expresamente ("dilo en voz alta", "avisame", etc.).',
-  auto:
-    'Modo voz AUTOMATICO: al final de CADA respuesta llama a `speak` UNA sola vez, y la voz dice TODA la respuesta que escribes en el chat, ' +
+  resumen:
+    'Modo voz RESUMEN: al final de CADA respuesta llama a `speak` UNA sola vez con un resumen conversacional (1 a 4 frases), ' +
+    'en el idioma del usuario, como se lo contarias a alguien al lado. Incluye SIEMPRE la conclusion y, sobre todo, cualquier ' +
+    'pregunta que hagas al usuario o decision que deba tomar, con las mismas palabras que el texto (si el texto termina en ' +
+    'pregunta, la voz tambien). No es un recorte mecanico: elegi vos que resumir, pero nunca te comas el dato que el usuario ' +
+    'necesita para responder o decidir. Omite detalle exhaustivo (listas largas punto por punto, cifras una a una), codigo, ' +
+    'rutas y URLs; si falta detalle, decí que esta completo en pantalla. Si el usuario hace una pregunta directa, contestala en voz.',
+  completo:
+    'Modo voz DETALLE COMPLETO: al final de CADA respuesta llama a `speak` UNA sola vez, y la voz dice TODA la respuesta que escribes en el chat, ' +
     'no un resumen: mismo contenido, mismos datos, mismos porques, mismas decisiones y la misma pregunta final, contado en habla natural y en el idioma del usuario. ' +
     'El usuario quiere toda la informacion; recortar o resumir es un fallo. Si el chat tiene secciones, tablas o listas, dilas completas en frases (cada fila o punto con sus cifras), no las omitas. ' +
     `No hay presupuesto corto: manda hasta ${MAX_CHARS} caracteres; el servidor lo parte en trozos que se dicen seguidos, sin cortar ni resumir. ` +
@@ -101,9 +114,10 @@ const TOOL = {
 const MODE_TOOL = {
   name: 'voice_mode',
   description:
-    'Consulta o cambia el modo de voz. "auto": hablas un resumen al final de cada respuesta. ' +
-    '"manual": solo hablas cuando el usuario lo pida. Sin argumentos devuelve el modo actual. ' +
-    'Llamalo cuando el usuario diga "activa/desactiva la voz automatica", "modo voz manual", etc.',
+    'Consulta o cambia el modo de voz. "manual": solo hablas cuando el usuario lo pida. ' +
+    '"resumen": hablas un resumen conversacional al final de cada respuesta (nunca omite la conclusion ni una pregunta/decision pendiente). ' +
+    '"completo": hablas la respuesta entera, sin resumir. Sin argumentos devuelve el modo actual. ' +
+    'Llamalo cuando el usuario diga "activa la voz", "modo resumen", "quiero el detalle completo por voz", "modo voz manual", etc.',
   inputSchema: {
     type: 'object',
     properties: { mode: { type: 'string', enum: MODES, description: 'Nuevo modo; omitir para consultar.' } },

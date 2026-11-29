@@ -29,7 +29,9 @@ para cualquier herramienta que escriba lineas en ella.
 ## Herramientas MCP
 
 - **`speak`** `{text, interrupt?, mood?}`: encola texto para decirlo. Limpia markdown, codigo, URLs y tablas. Objetivo ~900 caracteres y tope 2000: si te pasas **no se encola ni se corta**, devuelve un error con lo que hay que recortar para que el modelo lo reescriba mas corto. Por defecto espera su turno (`interrupt: false`). `mood` (opcional) cambia el animo de la carita del orbe mientras habla: `neutral, happy, excited, thinking, curious, sarcastic, surprised, sleepy, sad, worried, alert, glitch, proud, wink`.
-- **`voice_mode`** `{mode?}`: `manual` (solo habla si se lo pides) o `auto` (habla al final de cada respuesta). Persistente.
+- **`voice_mode`** `{mode?}`: `manual` (solo habla si se lo pides), `resumen` (conversacional, 1-4 frases, nunca omite
+  la conclusion ni una pregunta/decision pendiente) o `completo` (dice la respuesta entera, sin resumir). Persistente.
+  (`auto`, el nombre viejo de antes de separar resumen/completo, se sigue aceptando y se trata como `completo`.)
 - **`voice_persona`** `{style?, humor?, address?}`: `style` `jarvis`|`neutral`, `humor` 0-100, `address` como llamarte. Persistente.
 
 El estado vive en `~/.claude-voice/` (`queue.jsonl`, `mode`, `persona.json`). Cambia la carpeta con `VOICE_QUEUE=/ruta/queue.jsonl`.
@@ -56,7 +58,7 @@ Una linea JSON por evento:
    ```
 2. En tu PC/Mac: instala la app de escritorio (ver `docs/APP_PROMPT.md`), elige el host SSH y "Probar conexion".
    La app ejecuta `ssh <host> tail -F ~/.claude-voice/queue.jsonl` y habla cada linea.
-3. Reinicia Claude Code y dile: "activa la voz automatica".
+3. Reinicia Claude Code y dile: "activa la voz" (resumen o completo, el modelo pregunta o elige).
 
 ### Usarlo desde otro dispositivo (el MCP sigue en el VPS)
 
@@ -77,7 +79,7 @@ Claude Code, el MCP y la app corren en la misma maquina; no hay SSH.
    ```
    La cola queda en `~/.claude-voice/queue.jsonl` (en Windows `C:\Users\<tu usuario>\.claude-voice\queue.jsonl`).
 2. La app debe leer ese archivo **en vez de usar SSH**. Esto requiere el "modo local" de la app: ver `docs/APP_PROMPTS_V2.md`.
-3. Reinicia Claude Code y activa la voz automatica.
+3. Reinicia Claude Code y activa la voz (resumen o completo).
 
 ## Pruebas
 

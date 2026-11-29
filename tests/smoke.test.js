@@ -86,13 +86,31 @@ test('MCP: interrupt es false por defecto (nada se corta a medias) y true solo s
   assert.deepStrictEqual(lines.map((l) => l.interrupt), [false, true]);
 });
 
-test('MCP: modo auto y la descripcion de speak comunican el presupuesto de caracteres', () => {
+test('MCP: modo completo y la descripcion de speak comunican el presupuesto de caracteres', () => {
   const dir = tmp();
-  mcp(dir, [call(1, 'voice_mode', { mode: 'auto' })]);
+  mcp(dir, [call(1, 'voice_mode', { mode: 'completo' })]);
   const res = mcp(dir, [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, { jsonrpc: '2.0', id: 2, method: 'tools/list' }]);
   assert.match(res[0].result.instructions, /TODA la respuesta.*hasta 12000.*sin cortar ni resumir/);
   assert.match(res[0].result.instructions, /UNA sola vez/);
   assert.match(res[1].result.tools[0].description, /COMPLETA.*Tope 12000.*nunca se corta ni se resume/);
+});
+
+test('MCP: modo resumen pide conversacional pero nunca omitir conclusion/pregunta', () => {
+  const dir = tmp();
+  mcp(dir, [call(1, 'voice_mode', { mode: 'resumen' })]);
+  const res = mcp(dir, [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }]);
+  assert.match(res[0].result.instructions, /RESUMEN/);
+  assert.match(res[0].result.instructions, /1 a 4 frases/);
+  assert.match(res[0].result.instructions, /nunca te comas el dato/);
+});
+
+test('MCP: el modo "auto" (nombre viejo) se trata como completo', () => {
+  const dir = tmp();
+  mcp(dir, [call(1, 'voice_mode', { mode: 'completo' })]); // crea la carpeta de estado
+  fs.writeFileSync(path.join(dir, 'mode'), 'auto');
+  const res = mcp(dir, [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, call(2, 'voice_mode', {})]);
+  assert.match(res[0].result.instructions, /DETALLE COMPLETO/);
+  assert.match(res[1].result.content[0].text, /Modo de voz: completo/);
 });
 
 test('MCP: initialize, tools/list y speak encolan', () => {
@@ -124,13 +142,13 @@ test('MCP: speak con mood valido lo encola, mood invalido falla', () => {
 
 test('MCP: voice_mode y voice_persona persisten y validan', () => {
   const dir = tmp();
-  mcp(dir, [call(1, 'voice_mode', { mode: 'auto' }), call(2, 'voice_persona', { style: 'jarvis', humor: 75, address: 'joven' })]);
+  mcp(dir, [call(1, 'voice_mode', { mode: 'completo' }), call(2, 'voice_persona', { style: 'jarvis', humor: 75, address: 'joven' })]);
   const res = mcp(dir, [
     { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
     call(2, 'voice_mode', { mode: 'xx' }),
     call(3, 'voice_persona', { humor: 150 }),
   ]);
-  assert.ok(res[0].result.instructions.includes('AUTOMATICO'));
+  assert.ok(res[0].result.instructions.includes('DETALLE COMPLETO'));
   assert.ok(res[0].result.instructions.includes('Humor al 75'));
   assert.ok(res[0].result.instructions.includes('joven'));
   assert.ok(res[1].error && res[2].error);
