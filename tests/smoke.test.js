@@ -8,10 +8,11 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'voice-reply-'));
 
-function mcp(queueDir, messages) {
+function mcp(queueDir, messages, env = {}) {
   const input = messages.map((m) => JSON.stringify(m)).join('\n') + '\n';
   const out = spawnSync('node', [path.join(ROOT, 'mcp-server.js')], {
-    input, encoding: 'utf8', env: { ...process.env, VOICE_QUEUE: path.join(queueDir, 'queue.jsonl') },
+    input, encoding: 'utf8',
+    env: { ...process.env, VOICE_MAX_CHARS: '', VOICE_TARGET_CHARS: '', ...env, VOICE_QUEUE: path.join(queueDir, 'queue.jsonl') },
   }).stdout;
   return out.trim().split('\n').map((l) => JSON.parse(l));
 }
@@ -24,24 +25,74 @@ test('clean() quita codigo, enlaces, tablas y markdown', () => {
   assert.strictEqual(clean('| a | b |\ntexto'), 'texto');
 });
 
-test('clean() ya no corta: conserva el texto completo', () => {
+test('clean() no recorta: el limite lo decide quien llama', () => {
   const { clean } = require('../lib');
-  const long = 'Frase uno. '.repeat(100);
-  assert.strictEqual(clean(long).length, long.trim().length);
+  assert.strictEqual(clean('Frase uno. '.repeat(500)).length, 'Frase uno.'.length * 500 + 499);
 });
 
-test('splitChunks() parte en fin de frase, sin perder texto, y nunca a media palabra', () => {
-  const { splitChunks } = require('../lib');
-  const long = 'Frase uno. '.repeat(100).trim();
-  const chunks = splitChunks(long, 500);
-  assert.ok(chunks.length > 1);
-  for (const c of chunks) assert.ok(c.length <= 500);
-  assert.strictEqual(chunks.join(' '), long);
+test('fit() recorta en fin de frase y, si no hay, en espacio; nunca a media palabra', () => {
+  const { fit } = require('../lib');
+  const frases = fit('Frase uno. '.repeat(100), 100);
+  assert.ok(frases.length <= 100 && frases.endsWith('.'));
+  const corrido = fit('palabra '.repeat(50), 100);
+  assert.ok(corrido.length <= 100 && /palabra$/.test(corrido));
+  assert.strictEqual(fit('corto', 100), 'corto');
 });
 
-test('splitChunks() no parte si cabe en un solo trozo', () => {
-  const { splitChunks } = require('../lib');
-  assert.deepStrictEqual(splitChunks('Hola mundo.', 500), ['Hola mundo.']);
+test('el trozo nunca supera el de la app (2000); el tope total es aparte y mayor', () => {
+  const run = (env) => spawnSync('node', ['-e', "const l=require('./lib');console.log(l.MAX_CHARS,l.TARGET_CHARS,l.CHUNK_MAX)"], {
+    cwd: ROOT, encoding: 'utf8', env: { ...process.env, VOICE_MAX_CHARS: '', VOICE_TARGET_CHARS: '', VOICE_CHUNK_CHARS: '', ...env },
+  }).stdout.trim();
+  assert.strictEqual(run({}), '12000 1800 1800');
+  assert.strictEqual(run({ VOICE_MAX_CHARS: '2500' }), '2500 1800 1800');
+  assert.strictEqual(run({ VOICE_CHUNK_CHARS: '9999' }), '12000 1800 2000'); // nunca mas que la app
+});
+
+test('MCP: un texto largo se parte en trozos seguidos, sin perder ni resumir nada', () => {
+  const dir = tmp();
+  const largo = Array.from({ length: 160 }, (_, i) => `Esta es la frase numero ${i + 1} del mensaje largo.`).join(' '); // ~7500
+  const res = mcp(dir, [call(1, 'speak', { text: largo.slice(0, 5800), interrupt: true })]);
+  assert.strictEqual(res[0].result.isError, false);
+  assert.match(res[0].result.content[0].text, /en \d+ partes seguidas/);
+  const lines = fs.readFileSync(path.join(dir, 'queue.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(lines.length >= 4);
+  assert.ok(lines.every((l) => l.text.length <= 1800));
+  assert.deepStrictEqual(lines.map((l) => l.interrupt), lines.map((_, i) => i === 0));
+  assert.strictEqual(lines.map((l) => l.text).join(' '), clean5800(largo));
+});
+function clean5800(t) { return require('../lib').fit(require('../lib').clean(t.slice(0, 5800))); }
+
+test('MCP: pasarse del tope NO encola ni corta, y explica que hacer', () => {
+  const dir = tmp();
+  const largo = 'Esto es una frase de relleno para voz. '.repeat(5); // ~195 caracteres
+  const res = mcp(dir, [
+    call(1, 'speak', { text: largo }),
+    call(2, 'speak', { text: 'Texto algo largo para el objetivo pero dentro del tope, ya ves.' }),
+    call(3, 'speak', { text: 'Corto.' }),
+  ], { VOICE_MAX_CHARS: '100', VOICE_TARGET_CHARS: '40' });
+  assert.strictEqual(res[0].result.isError, true);
+  assert.match(res[0].result.content[0].text, /No encolado: \d+ caracteres y el tope es 100.*Divide el mensaje en dos llamadas/);
+  assert.strictEqual(res[1].result.isError, false);
+  assert.match(res[1].result.content[0].text, /^Encolado \(\d+ caracteres, objetivo \d+\)\.$/);
+  assert.doesNotMatch(res[2].result.content[0].text, /Largo para voz|partes/);
+  const lines = fs.readFileSync(path.join(dir, 'queue.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepStrictEqual(lines.map((l) => l.text.slice(0, 5)), ['Texto', 'Corto']);
+});
+
+test('MCP: interrupt es false por defecto (nada se corta a medias) y true solo si se pide', () => {
+  const dir = tmp();
+  mcp(dir, [call(1, 'speak', { text: 'Uno.' }), call(2, 'speak', { text: 'Dos.', interrupt: true })]);
+  const lines = fs.readFileSync(path.join(dir, 'queue.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepStrictEqual(lines.map((l) => l.interrupt), [false, true]);
+});
+
+test('MCP: modo auto y la descripcion de speak comunican el presupuesto de caracteres', () => {
+  const dir = tmp();
+  mcp(dir, [call(1, 'voice_mode', { mode: 'auto' })]);
+  const res = mcp(dir, [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, { jsonrpc: '2.0', id: 2, method: 'tools/list' }]);
+  assert.match(res[0].result.instructions, /TODA la respuesta.*hasta 12000.*sin cortar ni resumir/);
+  assert.match(res[0].result.instructions, /UNA sola vez/);
+  assert.match(res[1].result.tools[0].description, /COMPLETA.*Tope 12000.*nunca se corta ni se resume/);
 });
 
 test('MCP: initialize, tools/list y speak encolan', () => {
@@ -83,19 +134,6 @@ test('MCP: voice_mode y voice_persona persisten y validan', () => {
   assert.ok(res[0].result.instructions.includes('Humor al 75'));
   assert.ok(res[0].result.instructions.includes('joven'));
   assert.ok(res[1].error && res[2].error);
-});
-
-test('MCP: speak con texto largo lo parte en varias partes seguidas, sin perder nada', () => {
-  const dir = tmp();
-  const long = 'Frase numero uno. '.repeat(80);
-  const res = mcp(dir, [call(1, 'speak', { text: long, mood: 'happy' })]);
-  assert.strictEqual(res[0].result.isError, false);
-  assert.match(res[0].result.content[0].text, /dividido en \d+ partes/);
-  const lines = fs.readFileSync(path.join(dir, 'queue.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.ok(lines.length > 1);
-  assert.strictEqual(lines[0].interrupt, true); // por defecto
-  for (let i = 1; i < lines.length; i++) assert.strictEqual(lines[i].interrupt, false); // el resto no corta
-  assert.strictEqual(lines.map((l) => l.text).join(' '), long.trim());
 });
 
 test('say.js: texto plano y hook Stop con transcript', () => {

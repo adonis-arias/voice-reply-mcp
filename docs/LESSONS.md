@@ -6,16 +6,22 @@
 - Enlaces `[texto](url)`: queda solo el texto. URLs sueltas: se descartan.
 - Tablas (lineas con `|`): se eliminan.
 - Vinetas y simbolos de markdown (`#`, `*`, `_`, `>`, `~`): se quitan.
-- Limite de 500 caracteres, cortando en final de frase (`.`, `?`, `!`), no a mitad de palabra.
+- `clean()` ya no recorta. El MCP rechaza lo que pasa del tope (con el motivo) para que el modelo lo reescriba; solo el hook `Stop`, que no puede reescribir, usa `fit()` (fin de frase, luego espacio).
 - Si tras limpiar no queda nada, no se encola.
 
 ## Voz hablada (modo automatico)
 - Un resumen recortado se comio la pregunta final ("¿Como quieres que te llame?"). La voz debe incluir **siempre**
   la conclusion y cualquier pregunta o decision pendiente, con las mismas palabras que el texto.
-- La voz es conversacion (1 a 4 frases), no un extracto del texto.
+- La voz es conversacion, no un extracto del texto: conclusion primero, el porque en llano y la pregunta al final, con un objetivo de ~900 caracteres.
 - El modo automatico depende de que el modelo siga las instrucciones del MCP. Para garantizarlo hace falta un hook `Stop`.
 - Las instrucciones del MCP (`instructions`) se cargan solo al iniciar la sesion: los cambios de modo/personalidad
   aplican a sesiones nuevas; en la sesion en curso hay que aplicarlos a mano.
+
+## Mensajes que se oian cortados (causas reales)
+- **`interrupt: true` por defecto en `speak`.** La app esta pensada al reves (`interrupt` falta = espera su turno); con `true` un mensaje nuevo corta el que suena y descarta los pendientes. Ahora el defecto es `false`.
+- **Limites que no coincidian:** el MCP admitia 2500 y la app recorta en silencio a 2000 (`MAX_TEXT`). Ahora el tope del MCP nunca pasa de 2000.
+- **El recorte era silencioso:** el modelo no sabia que se habia cortado y no podia reescribir. Ahora recibe un error con el exceso.
+- El recorte antiguo podia cortar a media palabra si no habia fin de frase en la segunda mitad.
 
 ## Voces y servicios
 - Un VPS sin tarjeta de sonido no puede hablar ni escuchar: `voice-mode` no sirve ahi. La voz sale en el equipo del usuario.

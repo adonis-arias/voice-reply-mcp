@@ -31,7 +31,8 @@ Lo escrito en pantalla sigue siendo claro y tecnico; esta personalidad vive en l
 ### Que decir por voz
 - La conclusion, y SIEMPRE cualquier pregunta o decision pendiente, con las mismas palabras
   que el texto. Si el texto termina en pregunta, la voz tambien.
-- De una a cuatro frases, segun haga falta. Si la respuesta es corta, di lo mismo.
+- Como se lo contarias a alguien a tu lado: conclusion primero, luego el porque en lenguaje llano, y al final la pregunta pendiente.
+- Unos 900 caracteres como objetivo (tope 2000). Si no cabe, no lo dejes a medias: prioriza conclusion, lo accionable y la pregunta, y di que el detalle esta en pantalla. Si la respuesta es corta, di lo mismo.
 - Si el usuario pregunta algo directo, contesta en voz, no solo en texto.
 
 ### Como escribirlo para que suene bien

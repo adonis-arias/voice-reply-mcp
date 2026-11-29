@@ -3,7 +3,7 @@
 // que encola texto para la app de voz del escritorio.
 const fs = require('fs');
 const path = require('path');
-const { enqueue, QUEUE, splitChunks } = require('./lib');
+const { enqueue, clean, split, QUEUE, MAX_CHARS, TARGET_CHARS } = require('./lib');
 
 // Animo de la carita (orbe) de la app mientras habla. Debe coincidir con MOODS en src/shared/types.ts de voice-reply.
 const MOODS = ['neutral', 'happy', 'excited', 'thinking', 'curious', 'sarcastic', 'surprised',
@@ -20,12 +20,12 @@ function setMode(m) { fs.mkdirSync(path.dirname(MODE_FILE), { recursive: true })
 const RULES = {
   manual: 'Modo voz MANUAL: usa `speak` solo cuando el usuario lo pida expresamente ("dilo en voz alta", "avisame", etc.).',
   auto:
-    'Modo voz AUTOMATICO: al final de CADA respuesta llama a `speak`. La voz es la conversacion, no un resumen recortado: ' +
-    'habla como en una charla, en el idioma del usuario, con 1 a 4 frases segun haga falta. ' +
-    'Incluye SIEMPRE la conclusion y, sobre todo, cualquier pregunta que hagas al usuario o decision que deba tomar ' +
-    '(si el texto termina en una pregunta, la voz tambien, con las mismas palabras). ' +
-    'Si la respuesta es corta, di lo mismo en voz. Omite solo lo que no se dice en voz alta: codigo, rutas, tablas y listas largas. ' +
-    'Si el usuario te hace una pregunta directa, contestala en voz, no solo en texto.',
+    'Modo voz AUTOMATICO: al final de CADA respuesta llama a `speak` UNA sola vez, y la voz dice TODA la respuesta que escribes en el chat, ' +
+    'no un resumen: mismo contenido, mismos datos, mismos porques, mismas decisiones y la misma pregunta final, contado en habla natural y en el idioma del usuario. ' +
+    'El usuario quiere toda la informacion; recortar o resumir es un fallo. Si el chat tiene secciones, tablas o listas, dilas completas en frases (cada fila o punto con sus cifras), no las omitas. ' +
+    `No hay presupuesto corto: manda hasta ${MAX_CHARS} caracteres; el servidor lo parte en trozos que se dicen seguidos, sin cortar ni resumir. ` +
+    'Si te pasas del tope no se encola y te lo devuelvo: parte tu mensaje en dos llamadas a speak seguidas, nunca lo resumas. ' +
+    'Habla, no leas: sin leer codigo, rutas ni URLs literalmente (di que es, no deletrees el hash), frases claras. Si el usuario te hace una pregunta directa, contestala en voz ademas de en texto.',
 };
 
 // Personalidad de la voz (persistente): estilo mayordomo JARVIS + humor ajustable estilo TARS.
@@ -80,19 +80,18 @@ const PERSONA_TOOL = {
 const TOOL = {
   name: 'speak',
   description:
-    'Habla en voz alta en el escritorio del usuario (app de voz). Usalo para resumenes cortos o avisos; ' +
-    'el codigo y el markdown se descartan. No lo uses para repetir la respuesta completa. ' +
-    'Si el texto es largo no se corta ni se pierde nada: se reproduce completo, partido en varias ' +
-    'intervenciones seguidas. Aun asi, preferi resumir: si hay mucho detalle (un informe, una lista larga de ' +
-    'pendientes), di primero lo esencial en pocas frases y pregunta si el usuario quiere que sigas con el resto, ' +
-    'en vez de volcarlo todo de un tiron. ' +
+    'Habla en voz alta en el escritorio del usuario (app de voz). Dice la respuesta COMPLETA del chat, no un resumen: ' +
+    'toda la informacion, con sus porques y la pregunta pendiente, en habla natural. ' +
+    `Tope ${MAX_CHARS} caracteres por llamada: un texto largo se parte en trozos que se dicen seguidos (nunca se corta ni se resume). Si te pasas del tope NO se encola: manda dos llamadas seguidas. ` +
+    'Codigo, URLs, tablas y markdown se descartan. ' +
+    'Por defecto el mensaje espera su turno sin cortar al anterior; interrupt:true solo para urgencias. ' +
     'mood es opcional: cambia el animo de la carita del orbe mientras habla (p. ej. "thinking" al razonar, ' +
     '"happy"/"proud" al lograr algo, "worried"/"alert" ante un error o riesgo, "sarcastic"/"wink" para la ironia TARS).',
   inputSchema: {
     type: 'object',
     properties: {
       text: { type: 'string', description: 'Texto a decir, en el idioma del usuario.' },
-      interrupt: { type: 'boolean', description: 'Cortar lo que este sonando ahora (por defecto true).' },
+      interrupt: { type: 'boolean', description: 'true = corta lo que suena y descarta lo pendiente (urgencias o cambio de tema). Por defecto false: espera su turno y nada se corta a medias.' },
       mood: { type: 'string', enum: MOODS, description: 'Animo de la carita mientras habla (por defecto neutral).' },
     },
     required: ['text'],
@@ -147,13 +146,20 @@ function handle(msg) {
         return reply(id, { content: [{ type: 'text', text: `Personalidad: ${JSON.stringify(now)}. ${rules()}` }] });
       }
       if (params?.name !== 'speak') return fail(id, -32602, `Herramienta desconocida: ${params?.name}`);
-      const { text, interrupt = true, mood } = params.arguments || {};
+      const { text, interrupt = false, mood } = params.arguments || {};
       if (mood !== undefined && !MOODS.includes(mood)) return fail(id, -32602, `Animo invalido: ${mood}`);
-      const said = typeof text === 'string' ? enqueue(text, mood ? { interrupt, mood } : { interrupt }) : '';
-      const parts = said ? splitChunks(said).length : 0;
-      const note = parts > 1 ? ` (dividido en ${parts} partes seguidas)` : '';
+      const spoken = typeof text === 'string' ? clean(text) : '';
+      if (spoken.length > MAX_CHARS) {
+        return reply(id, {
+          content: [{ type: 'text', text: `No encolado: ${spoken.length} caracteres y el tope es ${MAX_CHARS}. Divide el mensaje en dos llamadas a speak seguidas; no lo resumas.` }],
+          isError: true,
+        });
+      }
+      const said = spoken ? enqueue(spoken, mood ? { interrupt, mood } : { interrupt }) : '';
       return reply(id, {
-        content: [{ type: 'text', text: said ? `Encolado para voz (${QUEUE}): ${said}${note}` : 'Nada que decir tras limpiar el texto.' }],
+        content: [{ type: 'text', text: said
+          ? `Encolado (${said.length} caracteres${split(said).length > 1 ? ` en ${split(said).length} partes seguidas` : ''}, objetivo ${TARGET_CHARS}).`
+          : 'Nada que decir tras limpiar el texto.' }],
         isError: !said,
       });
     }
