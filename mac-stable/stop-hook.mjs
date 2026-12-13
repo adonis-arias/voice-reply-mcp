@@ -24,6 +24,22 @@ const clean = (t) =>
     .replace(/\s+/g, " ")
     .trim();
 
+// Lee solo los últimos 4 MB del transcript (un transcript completo puede pesar cientos de MB).
+const tailLines = (p, bytes = 4 << 20) => {
+  const fd = fs.openSync(p, "r");
+  try {
+    const { size } = fs.fstatSync(fd);
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    fs.readSync(fd, buf, 0, buf.length, start);
+    const lines = buf.toString("utf8").split("\n");
+    if (start > 0) lines.shift(); // primera línea cortada
+    return lines;
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
 // DEBUG temporal: registrar cada invocación del hook (quitar cuando se confirme que dispara).
 try { fs.appendFileSync(path.join(DIR, "hook.log"), new Date().toISOString() + " invoked\n"); } catch {}
 
@@ -43,7 +59,7 @@ try {
     return typeof c === "string" || (Array.isArray(c) && c.some((b) => b.type === "text"));
   };
   const readTurn = () => {
-    const lines = fs.readFileSync(input.transcript_path, "utf8").split("\n").filter(Boolean);
+    const lines = tailLines(input.transcript_path).filter(Boolean);
     const entries = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
     let start = 0;
     for (let i = entries.length - 1; i >= 0; i--) if (isUserPrompt(entries[i])) { start = i + 1; break; }
